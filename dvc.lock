@@ -10,8 +10,8 @@ stages:
       nfiles: 9
     - path: src/taxi_pipeline/config.py
       hash: md5
-      md5: 3033338f1e5e3730e82cea4a1a180c4c
-      size: 1602
+      md5: 4f578f3d9d15e79b3897cc24e406f2ad
+      size: 1933
     - path: src/taxi_pipeline/data.py
       hash: md5
       md5: c7c649bbe6a4dc9b62052be80e635467
@@ -22,8 +22,8 @@ stages:
       size: 1534
     - path: src/taxi_pipeline/params.py
       hash: md5
-      md5: 9dd85454e6c6653270a87a5a7d1ce0bf
-      size: 1721
+      md5: 547066380b09b410d2be15d6356f0532
+      size: 2022
     - path: src/taxi_pipeline/registry.py
       hash: md5
       md5: 789445e7609b83d51eec40c643a420f1
@@ -34,8 +34,8 @@ stages:
       size: 3623
     - path: src/taxi_pipeline/train.py
       hash: md5
-      md5: e56eeeee1461519ba378105ba0956a07
-      size: 6498
+      md5: cf3c5ee2f5603f66791cbf9b8140f677
+      size: 7926
     params:
       params.yaml:
         data.train_months:
@@ -57,5 +57,5 @@ stages:
     outs:
     - path: metrics/train.json
       hash: md5
-      md5: 515e410e8c5d95bb00ed74a608321657
+      md5: 9c7b6926b37caf0ec36e6ccf63f50f1d
       size: 432

@@ -26,6 +26,16 @@ class PromotionRules:
 
 
 @dataclass(frozen=True)
+class MonitoringRules:
+    window_hours: int
+    psi_warn: float
+    psi_alert: float
+    mae_degradation_pct: float
+    min_labelled_predictions: int
+    min_predictions_for_drift: int
+
+
+@dataclass(frozen=True)
 class Params:
     train_months: list[str]
     drift_months: list[str]
@@ -35,6 +45,7 @@ class Params:
     random_state: int
     model: dict[str, Any]
     promotion: PromotionRules
+    monitoring: MonitoringRules
 
     @property
     def model_kwargs(self) -> dict[str, Any]:
@@ -59,4 +70,5 @@ def load(path: str | None = None) -> Params:
         random_state=raw["train"]["random_state"],
         model=raw["model"],
         promotion=PromotionRules(**raw["promotion"]),
+        monitoring=MonitoringRules(**raw["monitoring"]),
     )

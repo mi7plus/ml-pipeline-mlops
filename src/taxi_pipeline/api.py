@@ -73,6 +73,21 @@ class PredictionResponse(BaseModel):
     predicted_duration_min: float
     model_version: str
     logged: bool = Field(description="Whether this prediction reached the monitoring log.")
+    prediction_id: int | None = Field(
+        default=None,
+        description="Identifier for reporting the true duration later, via POST /outcome.",
+    )
+
+
+class OutcomeRequest(BaseModel):
+    """Ground truth for a prediction, reported once the trip has finished."""
+
+    prediction_id: int = Field(ge=1, description="The id returned by POST /predict.")
+    actual_duration_min: float = Field(
+        gt=0,
+        le=1440,
+        description="How long the trip actually took, in minutes.",
+    )
 
 
 class HealthResponse(BaseModel):
@@ -95,9 +110,11 @@ class ModelState:
 
         uri = f"models:/{config.REGISTERED_MODEL}@{config.CHAMPION_ALIAS}"
         self.model = mlflow.xgboost.load_model(uri)
-        self.version = MlflowClient().get_model_version_by_alias(
-            config.REGISTERED_MODEL, config.CHAMPION_ALIAS
-        ).version
+        self.version = (
+            MlflowClient()
+            .get_model_version_by_alias(config.REGISTERED_MODEL, config.CHAMPION_ALIAS)
+            .version
+        )
         log.info("loaded %s -> version %s", uri, self.version)
 
 
@@ -232,7 +249,7 @@ def predict(
     X = features.build_features(raw)
     predicted = float(s.model.predict(X)[0])
 
-    logged = store.record(
+    prediction_id = store.record(
         s.engine,
         model_version=s.version or "unknown",
         pickup_datetime=trip.pickup_datetime,
@@ -246,8 +263,42 @@ def predict(
     return PredictionResponse(
         predicted_duration_min=round(predicted, 2),
         model_version=s.version or "unknown",
-        logged=logged,
+        logged=prediction_id is not None,
+        prediction_id=prediction_id,
     )
+
+
+@app.post("/outcome")
+def report_outcome(outcome: OutcomeRequest) -> dict[str, Any]:
+    """Report how long a trip actually took.
+
+    This is what closes the loop. Input drift can be computed from requests alone, but
+    the EDA (notebooks/01_eda.ipynb section 8) showed input drift is blind to the
+    degradation that actually matters here -- 22-39% MAE loss while PSI sits at 0.005.
+    Detecting that needs ground truth, and ground truth only exists if something
+    reports it. In this domain the trip ends minutes later, so a dispatch system would
+    call this; in a domain where labels take months, this endpoint is where the delay
+    would become visible.
+    """
+    if state.engine is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="no prediction log configured; outcomes cannot be recorded",
+        )
+    try:
+        updated = store.record_outcome(
+            state.engine, outcome.prediction_id, outcome.actual_duration_min
+        )
+    except Exception as exc:
+        log.exception("failed to record outcome for prediction %s", outcome.prediction_id)
+        raise HTTPException(status_code=500, detail="could not record outcome") from exc
+
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no prediction with id {outcome.prediction_id}",
+        )
+    return {"prediction_id": outcome.prediction_id, "recorded": True}
 
 
 @app.exception_handler(Exception)

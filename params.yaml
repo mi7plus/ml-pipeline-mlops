@@ -32,6 +32,28 @@ model:
   subsample: 0.8
   colsample_bytree: 0.8
 
+monitoring:
+  # How far back the monitor looks.
+  window_hours: 24
+
+  # PSI convention: <0.10 no meaningful shift, 0.10-0.25 investigate, >0.25 act.
+  # Industry convention rather than a derivation -- a starting point to tune against
+  # observed false-alarm rates. For calibration: the EDA measured 0.005 across four
+  # years of real data and 0.64 under COVID, so this threshold sits far above the
+  # noise floor and far below the one event that mattered.
+  psi_warn: 0.10
+  psi_alert: 0.25
+
+  # Retrain when live MAE exceeds the champion's shipping-day MAE by this much.
+  # 20% is well inside the 22-39% degradation the EDA measured across quiet periods --
+  # i.e. it would have caught the rot that PSI missed entirely.
+  mae_degradation_pct: 20.0
+
+  # Don't judge on thin evidence. A handful of predictions can look catastrophic by
+  # chance, and retraining on noise is the failure mode this whole design guards against.
+  min_labelled_predictions: 100
+  min_predictions_for_drift: 100
+
 promotion:
   # Absolute floor: catches a model that is broken outright, independent of whatever
   # the incumbent happens to be.

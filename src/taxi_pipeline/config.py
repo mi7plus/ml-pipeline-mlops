@@ -19,6 +19,12 @@ MLFLOW_EXPERIMENT = "taxi-duration"
 REGISTERED_MODEL = "taxi-duration-xgb"
 CHAMPION_ALIAS = "champion"
 
+# Every run ships a sample of its training distribution, so the drift monitor compares
+# live traffic against what *that model* saw rather than against whatever data/raw holds
+# today. 20k rows is ample for a stable PSI and small enough to fetch on every check.
+REFERENCE_ARTIFACT_DIR = "reference"
+REFERENCE_SAMPLE_ROWS = 20_000
+
 TARGET = "duration_min"
 
 # Only columns knowable when the ride is requested. Everything fare-related

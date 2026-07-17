@@ -71,7 +71,7 @@ Requires Docker and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 cp .env.example .env          # then edit the passwords
-docker compose up -d --build  # MinIO :9100/:9101, MLflow :5000, API :8000, Postgres (internal)
+docker compose up -d --build  # MinIO :9100/:9101, MLflow :5000, API :8000, Postgres :5433
 
 uv venv --python 3.12
 uv pip install -e ".[dev,data,notebook,api]"
@@ -93,10 +93,11 @@ matches the `python:3.12-slim` base image used for serving.
 
 ### Ports
 
-MinIO's host ports default to **9100/9101**, not the usual 9000/9001, because 9000 collides with
-PhpStorm's Xdebug listener. Postgres publishes **no host port at all** — only MLflow talks to it, and
-5432 is commonly already occupied. Override any of these in `.env`; if you move MinIO, update
-`endpointurl` in `.dvc/config` to match.
+Defaults dodge services that are commonly already running: MinIO on **9100/9101** rather than
+9000/9001 (9000 collides with PhpStorm's Xdebug listener), and Postgres on **5433** rather than 5432.
+Postgres has to be published because the monitoring job runs from the repo — it needs `params.yaml`,
+which is in no image, and in CI it will run the same way from a checkout. Override any of these in
+`.env`; if you move MinIO, update `endpointurl` in `.dvc/config` to match.
 
 ## Pipeline
 
@@ -155,6 +156,7 @@ curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -
 | `GET /health` | Liveness and readiness; reports `degraded` when no model is loaded |
 | `GET /model` | Which version is serving, and on what features |
 | `POST /reload` | Re-read the champion, so a promotion takes effect without a restart |
+| `POST /outcome` | Report a trip's true duration, closing the loop for performance monitoring |
 
 Three decisions worth naming:
 
@@ -223,6 +225,74 @@ credentials and are gitignored. `dvc remote modify` **without `--local`** silent
 committed file, so `tests/test_repo_hygiene.py` fails the build if that happens — a leaked key in a
 public repo cannot be unpublished.
 
+## Monitoring, and the demo
+
+Replay real historical months through the live API. The drift is **real, not injected** —
+these are the months that actually happened.
+
+```bash
+python -m taxi_pipeline.replay --month 2024-02 --limit 5000   # the silent rot
+python -m taxi_pipeline.monitor
+```
+
+Each replayed trip is POSTed to `/predict` exactly as a real request would be, and — because we are
+replaying history and therefore already know the answer — the true duration is reported to `/outcome`,
+closing the loop the way a dispatch system would.
+
+Three scenarios, all measured, not narrated:
+
+| Replay | Input drift (max PSI) | Live performance | Verdict |
+|--------|----------------------|------------------|---------|
+| **2020-01** (training month) | 0.12 — quiet | +5.3% | `OK` |
+| **2024-02** (silent concept drift) | **0.12 — quiet** | **+30.2%** | **`RETRAIN`** |
+| **2020-04** (COVID regime change) | 0.77 — screaming | +84.4% | `RETRAIN` |
+
+**The middle row is the whole project.** Every feature's PSI sits below the 0.25 threshold — the worst
+is under half of it — while the model is 30% worse than the day it shipped. A drift-only monitor
+reports all-clear. The performance signal is the only thing that catches it, and the +30.2% measured
+live matches the EDA's predicted 29.9% almost exactly.
+
+### The textbook PSI thresholds are unusable as-is
+
+The 0.10 / 0.25 convention everyone quotes assumes roughly ten bins and a large sample. Measured
+against reality by sampling the reference *against itself*, where no drift exists by construction:
+
+| feature | categories | median null PSI @ n=1200 | @ n=5000 | @ n=20000 |
+|---------|-----------|--------------------------|----------|-----------|
+| DOLocationID | 218 | **0.248** | 0.061 | 0.014 |
+| PULocationID | 129 | **0.134** | 0.035 | 0.008 |
+| pickup_hour | 24 | 0.020 | 0.005 | 0.001 |
+| trip_distance | continuous | 0.007 | 0.002 | 0.000 |
+
+At a 1200-row window, DOLocationID's **noise floor is 0.248** — sitting exactly on the "take action"
+line. Half of all healthy windows would fire. This monitor produced that false alarm on its first run,
+against the very month the model trained on.
+
+The driver is **skew, not cardinality**: a long tail of rare categories has enormous relative sampling
+variance. At the same 200 categories and n=1200, a uniform feature's floor is 0.19 while a Zipf-ish one
+is 0.35.
+
+So each feature gets `max(convention, measured noise floor at this window size)`. Both halves earn
+their place: the noise floor stops false alarms on small windows, and the convention stops alerting on
+statistically-real-but-meaningless shifts once the window is large enough to resolve them — the same
+trap as reading a KS p-value at production sample sizes. Thresholds and scores are always reported
+together, because a bare PSI is uninterpretable: 0.26 is alarming for `trip_distance` and pure noise
+for `DOLocationID`.
+
+### "Unknown" is not "fine"
+
+A flaky artifact download exposed a bug worth naming: a failed drift computation was indistinguishable
+from a clean one, so a *broken* monitor reported `OK: no input drift`. It hadn't found no drift — it
+had failed to look. Drift results now carry an explicit status, and the verdict distinguishes `OK` from
+`PARTIAL` from `UNKNOWN`. A monitor that reports all-clear when it is broken is worse than no monitor.
+
+### Why not Evidently
+
+PSI is twenty lines, and the two-signal design isn't something a drift library does out of the box.
+More to the point: a threshold you cannot derive is a threshold you cannot defend, and the calibration
+above only exists because the statistic was inspectable. Evidently becomes the right call the moment
+this needs a hosted dashboard rather than a number and a decision.
+
 ## Status
 
 - [x] **Phase 1** — dataset, cleaning, baseline model (R² 0.848, MAE 2.52 min, against a 7.18 mean-guess baseline)
@@ -230,5 +300,5 @@ public repo cannot be unpublished.
 - [x] **Phase 2** — DVC data versioning against MinIO over the S3 API
 - [x] **Phase 3** — `dvc.yaml` pipeline, MLflow tracking, registry, and the promotion gate
 - [x] **Phase 4** — FastAPI serving, containerised, with a prediction log
-- [ ] **Phase 5** — drift + performance monitoring, and the retraining trigger
+- [x] **Phase 5** — drift + performance monitoring, calibrated thresholds, and the retraining trigger
 - [ ] **Phase 6** — CI, and a retrain workflow the monitor can fire

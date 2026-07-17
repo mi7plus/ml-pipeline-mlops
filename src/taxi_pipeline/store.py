@@ -11,6 +11,7 @@ import logging
 import os
 from datetime import datetime
 
+import pandas as pd
 from sqlalchemy import (
     BigInteger,
     Column,
@@ -22,6 +23,7 @@ from sqlalchemy import (
     Table,
     create_engine,
     func,
+    select,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -75,19 +77,25 @@ def record(
     trip_distance: float,
     passenger_count: float | None,
     predicted_duration_min: float,
-) -> bool:
-    """Log one prediction. Returns whether it was written.
+) -> int | None:
+    """Log one prediction. Returns its id, or None if it was not written.
+
+    The id is what lets the caller close the loop later: when the trip completes and
+    the true duration is known, `record_outcome` attaches it to this row. Without an
+    identifier the only way back to a prediction is fuzzy-matching its inputs, which
+    silently mis-attributes ground truth whenever two identical trips are quoted.
 
     Swallows database errors by design -- see the module docstring. The failure is
     logged loudly, because silently losing the monitoring substrate would be its own
     kind of outage.
     """
     if engine is None:
-        return False
+        return None
     try:
         with engine.begin() as conn:
-            conn.execute(
-                prediction_log.insert().values(
+            result = conn.execute(
+                prediction_log.insert()
+                .values(
                     model_version=model_version,
                     pickup_datetime=pickup_datetime,
                     pu_location_id=pu_location_id,
@@ -96,8 +104,49 @@ def record(
                     passenger_count=passenger_count,
                     predicted_duration_min=predicted_duration_min,
                 )
+                .returning(prediction_log.c.id)
             )
-        return True
+            return int(result.scalar_one())
     except SQLAlchemyError:
         log.exception("failed to log prediction; serving the response anyway")
+        return None
+
+
+def record_outcome(engine: Engine | None, prediction_id: int, actual_duration_min: float) -> bool:
+    """Attach ground truth to a logged prediction.
+
+    This is the step that makes performance monitoring possible at all. Unlike
+    `record`, a failure here is *not* swallowed: nothing downstream depends on this
+    call returning, and a caller backfilling labels needs to know they did not land.
+    """
+    if engine is None:
         return False
+    with engine.begin() as conn:
+        result = conn.execute(
+            prediction_log.update()
+            .where(prediction_log.c.id == prediction_id)
+            .values(actual_duration_min=actual_duration_min)
+        )
+    return result.rowcount == 1
+
+
+def fetch_window(
+    engine: Engine,
+    *,
+    since: datetime | None = None,
+    limit: int | None = None,
+) -> pd.DataFrame:
+    """Read logged predictions, most recent first.
+
+    Returns the raw request inputs alongside prediction and outcome, because the
+    monitor needs both: the inputs drive drift detection, the outcomes drive
+    performance.
+    """
+    query = select(prediction_log)
+    if since is not None:
+        query = query.where(prediction_log.c.requested_at >= since)
+    query = query.order_by(prediction_log.c.requested_at.desc())
+    if limit is not None:
+        query = query.limit(limit)
+    with engine.connect() as conn:
+        return pd.read_sql(query, conn)

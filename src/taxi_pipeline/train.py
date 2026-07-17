@@ -124,6 +124,8 @@ def train(p: params.Params | None = None, *, register: bool = True) -> dict:
         if not register:
             return result
 
+        _log_reference_sample(X_train, p)
+
         info = mlflow.xgboost.log_model(
             model,
             name="model",
@@ -138,6 +140,31 @@ def train(p: params.Params | None = None, *, register: bool = True) -> dict:
             registry.promote(MlflowClient(), version)
         result["champion_version"] = registry.champion_version(MlflowClient())
         return result
+
+
+def _log_reference_sample(X_train: pd.DataFrame, p: params.Params) -> None:
+    """Ship a sample of the training distribution alongside the model.
+
+    The drift monitor needs something to compare live traffic against. Recomputing that
+    from data/raw at monitoring time looks equivalent and is not: data/raw moves on, and
+    the monitor would then measure drift against a distribution the model was never
+    trained on -- silently answering a different question than the one asked.
+
+    Attaching the reference to the run makes it immutable and travels with the model, so
+    the monitor asks "how far has traffic moved from what *this model* saw?" -- the only
+    version of the question that means anything. It also means the monitoring job needs
+    no access to the training data at all, which is what lets it run in a container that
+    has no business holding 500MB of parquet.
+    """
+    n = min(len(X_train), config.REFERENCE_SAMPLE_ROWS)
+    sample = X_train.sample(n, random_state=p.random_state) if n < len(X_train) else X_train
+    path = config.PROJECT_ROOT / "reference_sample.parquet"
+    try:
+        sample.to_parquet(path, index=False)
+        mlflow.log_artifact(str(path), artifact_path=config.REFERENCE_ARTIFACT_DIR)
+        log.info("logged reference sample of %d rows for drift monitoring", len(sample))
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def _version_of(info) -> str:

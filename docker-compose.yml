@@ -47,14 +47,18 @@ services:
       echo 'minio ready: buckets s3://dvc, s3://mlflow'
       "
 
-  # MLflow's backend store: runs, params, metrics, and the model registry.
+  # Backs MLflow (runs, metrics, registry) and, in a separate database, the API's
+  # prediction log.
   #
-  # Deliberately not publishing a host port. Only mlflow talks to it, and 5432 is
-  # already taken on this machine. `docker compose exec postgres psql -U mlflow` for
-  # a shell.
+  # Published on 5433 rather than the default 5432, which is already taken on this
+  # machine. It has to be reachable from outside the compose network because the
+  # monitoring job runs from the repo -- it needs params.yaml, which is not in any
+  # image, and in CI it will run the same way from a checkout.
   postgres:
     image: postgres:17-alpine
     container_name: mlops-postgres
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
     environment:
       POSTGRES_USER: mlflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
