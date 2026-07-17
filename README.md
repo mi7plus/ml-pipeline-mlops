@@ -44,22 +44,19 @@ Two other assumptions the EDA tested and rejected, documented rather than buried
 
 ## Architecture
 
-```
-TLC parquet  ──►  DVC (data versioning)  ──►  training  ──►  MLflow tracking
-                        │                                          │
-                   MinIO (S3 API)                          model registry
-                                                                   │
-                                                          FastAPI + Docker
-                                                                   │
-                                                     prediction + input log
-                                                                   │
-                                          ┌────────────────────────┴──────────────┐
-                                   input drift (PSI)                performance vs baseline
-                                     early warning                    retraining trigger
-                                          └────────────────────────┬──────────────┘
-                                                                   ▼
-                                                        GitHub Actions retrain
-```
+![End-to-end ML pipeline: raw data flows through DVC-versioned storage into an MLflow-tracked training
+pipeline, producing a model that is registered, served behind a containerised API, and monitored for
+both input drift and live performance — where measured degradation proposes a retrain that a human
+approves.](docs/ml_pipeline_mlops_architecture.svg)
+
+The feedback loop is the point, and two details of it are easy to miss at this zoom level:
+
+- **Degradation proposes the retrain, drift does not trigger it.** The monitor watches both signals,
+  but only measured performance loss is evidence of harm — see the finding above, and
+  [the monitor](src/taxi_pipeline/monitor.py).
+- **"Proposes" is literal.** The monitor files an issue; a human approves. The promotion gate stops a
+  worse model from shipping but cannot stop a model trained on broken data, so the decision that needs
+  a person is *why* the model got worse. See [CI, and why the retrain is proposed](#ci-and-why-the-retrain-is-proposed-rather-than-automatic).
 
 Storage is **MinIO, not real S3** — but DVC reaches it over the S3 API through boto3, so the code path
 is identical to AWS. Migrating to a real bucket means changing `endpointurl` in `.dvc/config` and

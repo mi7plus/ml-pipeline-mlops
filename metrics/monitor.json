@@ -1,32 +1,23 @@
 {
-  "window_start": "2026-07-16T11:13:58.111396+00:00",
-  "window_end": "2026-07-17T11:13:59.110500+00:00",
-  "total_predictions": 5000,
+  "window_start": "2026-07-16T13:13:18.957171+00:00",
+  "window_end": "2026-07-17T13:13:19.926648+00:00",
+  "total_predictions": 1500,
   "drift": {
     "status": "computed",
     "detail": "6 features compared against 20000 reference rows",
     "features": [
       {
-        "feature": "PULocationID",
-        "psi": 0.7657692098281823,
-        "threshold": 0.25,
-        "ks_statistic": null,
-        "ks_pvalue": null,
-        "severity": "significant",
-        "drifted": true
-      },
-      {
         "feature": "DOLocationID",
-        "psi": 0.6235958367746415,
-        "threshold": 0.25,
+        "psi": 0.2806229850695158,
+        "threshold": 0.2503329120546053,
         "ks_statistic": null,
         "ks_pvalue": null,
         "severity": "significant",
         "drifted": true
       },
       {
-        "feature": "pickup_hour",
-        "psi": 0.18432041654558784,
+        "feature": "PULocationID",
+        "psi": 0.17975797911927743,
         "threshold": 0.25,
         "ks_statistic": null,
         "ks_pvalue": null,
@@ -35,16 +26,25 @@
       },
       {
         "feature": "passenger_count",
-        "psi": 0.07741617015726565,
+        "psi": 0.061694765102592336,
         "threshold": 0.25,
-        "ks_statistic": 0.10955000000000004,
-        "ks_pvalue": 2.905070525449622e-42,
+        "ks_statistic": 0.06149999999999989,
+        "ks_pvalue": 4.97958426106469e-05,
+        "severity": "none",
+        "drifted": false
+      },
+      {
+        "feature": "pickup_hour",
+        "psi": 0.034228969381266294,
+        "threshold": 0.25,
+        "ks_statistic": null,
+        "ks_pvalue": null,
         "severity": "none",
         "drifted": false
       },
       {
         "feature": "pickup_weekday",
-        "psi": 0.03683137433962838,
+        "psi": 0.019644416095523417,
         "threshold": 0.25,
         "ks_statistic": null,
         "ks_pvalue": null,
@@ -53,27 +53,27 @@
       },
       {
         "feature": "trip_distance",
-        "psi": 0.01903568103273854,
+        "psi": 0.004722044439642321,
         "threshold": 0.25,
-        "ks_statistic": 0.03865000000000007,
-        "ks_pvalue": 1.2540879686154431e-05,
+        "ks_statistic": 0.021916666666666695,
+        "ks_pvalue": 0.5072118696703903,
         "severity": "none",
         "drifted": false
       }
     ],
-    "worst_feature": "PULocationID",
-    "worst_psi": 0.7657692098281823,
-    "worst_threshold": 0.25,
+    "worst_feature": "DOLocationID",
+    "worst_psi": 0.2806229850695158,
+    "worst_threshold": 0.2503329120546053,
     "detected": true
   },
   "performance": {
-    "labelled_predictions": 5000,
-    "live_mae": 4.651106773327527,
+    "labelled_predictions": 1500,
+    "live_mae": 3.2546180957635245,
     "baseline_mae": 2.521774347051134,
-    "degradation_pct": 84.43786529775564,
+    "degradation_pct": 29.06063936963075,
     "degraded": true,
-    "reason": "live MAE 4.651 vs shipping-day 2.522 = +84.4% (over the 20.0% tolerance)"
+    "reason": "live MAE 3.255 vs shipping-day 2.522 = +29.1% (over the 20.0% tolerance)"
   },
   "retrain_recommended": true,
-  "verdict": "RETRAIN: performance degraded -- live MAE 4.651 vs shipping-day 2.522 = +84.4% (over the 20.0% tolerance)"
+  "verdict": "RETRAIN: performance degraded -- live MAE 3.255 vs shipping-day 2.522 = +29.1% (over the 20.0% tolerance)"
 }
