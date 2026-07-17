@@ -1,0 +1,44 @@
+# Tunables. DVC hashes this file, so changing anything here marks the pipeline stale
+# and `dvc repro` retrains. Static facts about the data (feature schema, cleaning
+# bounds, paths) live in src/taxi_pipeline/config.py instead -- they are not knobs.
+
+data:
+  # Evidence-based, not convenient. See notebooks/01_eda.ipynb section 8.
+  #
+  # Pre-COVID training. 2020-01 alone is unrepresentatively fast (11.8 mph mean vs
+  # ~11.1-11.3 in other sampled months), so 2020-02 dilutes it.
+  train_months: ["2020-01", "2020-02"]
+
+  # The only real *data* drift in this dataset. 2020-03 first: drift emerges
+  # mid-month, so the monitor can be watched crossing its threshold rather than
+  # handed a clean before/after. 2020-04 is the fully-shocked regime.
+  drift_months: ["2020-03", "2020-04"]
+
+  # Not "quiet" periods despite input PSI ~0.005: a 2020-01 model still degrades
+  # 22-39% MAE on each. That gap is concept drift, which input monitoring cannot
+  # see. These are the regression test for the performance monitor.
+  control_months: ["2019-06", "2024-02", "2025-02"]
+
+train:
+  # null trains on everything (~12M rows). An int subsamples for a fast iteration.
+  sample: 400000
+  holdout_frac: 0.2
+  random_state: 42
+
+model:
+  n_estimators: 300
+  max_depth: 8
+  learning_rate: 0.1
+  subsample: 0.8
+  colsample_bytree: 0.8
+
+promotion:
+  # Absolute floor: catches a model that is broken outright, independent of whatever
+  # the incumbent happens to be.
+  min_r2: 0.70
+  max_mae_min: 4.0
+
+  # A challenger must beat the champion's MAE by at least this many minutes to take
+  # over. Above zero so that noise alone cannot cause a promotion; a swap should mean
+  # something. 0.05 min = 3 seconds.
+  min_mae_improvement_min: 0.05

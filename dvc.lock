@@ -1,0 +1,61 @@
+schema: '2.0'
+stages:
+  train:
+    cmd: python -m taxi_pipeline.train
+    deps:
+    - path: data/raw
+      hash: md5
+      md5: abb1338731f6ac9ec1c89fcd6242ff38.dir
+      size: 498152635
+      nfiles: 9
+    - path: src/taxi_pipeline/config.py
+      hash: md5
+      md5: 3033338f1e5e3730e82cea4a1a180c4c
+      size: 1602
+    - path: src/taxi_pipeline/data.py
+      hash: md5
+      md5: c7c649bbe6a4dc9b62052be80e635467
+      size: 2647
+    - path: src/taxi_pipeline/features.py
+      hash: md5
+      md5: 8ba2b66281332cba456c56fc74e56ece
+      size: 1534
+    - path: src/taxi_pipeline/params.py
+      hash: md5
+      md5: 9dd85454e6c6653270a87a5a7d1ce0bf
+      size: 1721
+    - path: src/taxi_pipeline/registry.py
+      hash: md5
+      md5: 789445e7609b83d51eec40c643a420f1
+      size: 3793
+    - path: src/taxi_pipeline/tracking.py
+      hash: md5
+      md5: c20fd1dd3e055de5906aa94431340477
+      size: 3623
+    - path: src/taxi_pipeline/train.py
+      hash: md5
+      md5: e56eeeee1461519ba378105ba0956a07
+      size: 6498
+    params:
+      params.yaml:
+        data.train_months:
+        - 2020-01
+        - 2020-02
+        model:
+          n_estimators: 300
+          max_depth: 8
+          learning_rate: 0.1
+          subsample: 0.8
+          colsample_bytree: 0.8
+        promotion:
+          min_r2: 0.7
+          max_mae_min: 4.0
+          min_mae_improvement_min: 0.05
+        train.holdout_frac: 0.2
+        train.random_state: 42
+        train.sample: 400000
+    outs:
+    - path: metrics/train.json
+      hash: md5
+      md5: 36860e315978a399db5016860c6377bf
+      size: 432

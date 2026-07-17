@@ -1,0 +1,15 @@
+{
+  "run_id": "c1ad060a492a4044937ac8eccf50b043",
+  "metrics": {
+    "rmse": 3.951190596177517,
+    "mae": 2.521774347051134,
+    "r2": 0.8475194811375372,
+    "baseline_rmse": 10.126637147408443,
+    "baseline_mae": 7.177452290606771
+  },
+  "champion_metrics": null,
+  "promoted": true,
+  "reason": "no champion exists; promoting first model that clears the floor",
+  "model_version": "1",
+  "champion_version": "1"
+}

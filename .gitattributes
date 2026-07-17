@@ -1,0 +1,13 @@
+# Normalise to LF in the repository. Development happens on Windows but everything
+# runs in Linux containers, and a CRLF line ending in a shell script or entrypoint
+# fails inside a container with an error that names neither the file nor the cause
+# ("no such file or directory", pointing at an interpreter that plainly exists).
+* text=auto eol=lf
+
+# Binary; never touch.
+*.parquet binary
+*.png binary
+
+# Notebooks are JSON. Keep them LF, and mark them so diffs are readable rather than
+# one enormous line.
+*.ipynb text eol=lf

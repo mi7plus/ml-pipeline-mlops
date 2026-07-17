@@ -1,0 +1,44 @@
+# The pipeline as a graph, rather than a README instructing you to run things in order.
+#
+# `dvc repro` reruns a stage only when its deps, params, or code actually changed. That
+# is what upgrades reproducibility from "there is a train.py somewhere" to "this git
+# commit plus `dvc pull` reconstructs exactly the model that was shipped".
+#
+# Two things worth knowing about the design here.
+#
+# 1. The train stage declares no `outs`, only metrics. The model artifact is not a DVC
+#    output because MLflow's registry owns it -- storing it in both would give two
+#    sources of truth about which model is live, and they would drift apart. The split
+#    is: DVC owns data and the pipeline definition, MLflow owns models and runs. The
+#    two are joined by the `data.dvc_md5` tag that every run records (tracking.py).
+#
+# 2. The stage is not a pure function -- it has a side effect, in that it registers a
+#    model with MLflow. DVC's run-cache assumes purity, so restoring a previously-seen
+#    input state is a cache hit that skips the side effect: revert a param to a value
+#    already trained on and `dvc repro` will restore metrics without logging a new
+#    MLflow run. That is the behaviour we want (an identical config is not a new
+#    experiment, and it stops scheduled retrains churning the registry), but it is
+#    surprising the first time and is not something DVC warns about.
+
+stages:
+  train:
+    cmd: python -m taxi_pipeline.train
+    deps:
+      - data/raw
+      - src/taxi_pipeline/config.py
+      - src/taxi_pipeline/data.py
+      - src/taxi_pipeline/features.py
+      - src/taxi_pipeline/params.py
+      - src/taxi_pipeline/registry.py
+      - src/taxi_pipeline/tracking.py
+      - src/taxi_pipeline/train.py
+    params:
+      - data.train_months
+      - train.sample
+      - train.holdout_frac
+      - train.random_state
+      - model
+      - promotion
+    metrics:
+      - metrics/train.json:
+          cache: false
