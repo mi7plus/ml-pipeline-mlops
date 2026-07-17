@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+
+      # Pinned rather than floating: the local venv, this job, and the serving image
+      # all run 3.12, so a wheel that resolves in one resolves in all of them.
+      - name: Install
+        run: |
+          uv venv --python 3.12
+          uv pip install -e ".[dev,api,data]"
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      # No Docker, no database, no MLflow, no 500MB of parquet. The API tests use a
+      # stub model and a disabled prediction log; the drift and promotion logic is
+      # pure. Tests that need the whole stack up are tests that stop being run.
+      - name: Test
+        run: uv run pytest -q
+
+  images:
+    name: build images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Building both images on every push is what catches a Dockerfile that broke
+      # three commits ago -- the failure mode of infrastructure nobody rebuilds until
+      # they urgently need to.
+      - name: Build serving image
+        run: docker build -f docker/api.Dockerfile -t mlops-api:ci .
+
+      - name: Build MLflow image
+        run: docker build -f docker/mlflow.Dockerfile -t mlops-mlflow:ci docker/
+
+      - name: Compose config is valid
+        run: docker compose config --quiet
+        env:
+          MINIO_ROOT_USER: ci
+          MINIO_ROOT_PASSWORD: ci
+          POSTGRES_PASSWORD: ci

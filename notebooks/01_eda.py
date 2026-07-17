@@ -86,7 +86,10 @@ raw["duration_min"].describe(percentiles=[0.001, 0.01, 0.25, 0.5, 0.75, 0.99, 0.
 pathologies = pd.DataFrame(
     [
         ("negative or zero duration", (raw.duration_min <= 0).sum()),
-        ("under 1 min", raw.duration_min.between(0, config.MIN_DURATION_MIN, inclusive="right").sum()),
+        (
+            "under 1 min",
+            raw.duration_min.between(0, config.MIN_DURATION_MIN, inclusive="right").sum(),
+        ),
         ("over 2 h", (raw.duration_min > config.MAX_DURATION_MIN).sum()),
         ("over 24 h", (raw.duration_min > 1440).sum()),
     ],
@@ -125,7 +128,10 @@ raw["trip_distance"].describe(percentiles=[0.001, 0.01, 0.5, 0.99, 0.999])
 dist_path = pd.DataFrame(
     [
         ("zero distance", (raw.trip_distance <= 0).sum()),
-        ("under 0.1 mi", raw.trip_distance.between(0, config.MIN_DISTANCE_MI, inclusive="right").sum()),
+        (
+            "under 0.1 mi",
+            raw.trip_distance.between(0, config.MIN_DISTANCE_MI, inclusive="right").sum(),
+        ),
         ("over 100 mi", (raw.trip_distance > config.MAX_DISTANCE_MI).sum()),
     ],
     columns=["pathology", "rows"],
@@ -150,10 +156,19 @@ steps, remaining = [], raw
 mask_all = pd.Series(True, index=raw.index)
 for label, mask in [
     ("start", pd.Series(True, index=raw.index)),
-    ("duration in [1, 120] min", raw.duration_min.between(config.MIN_DURATION_MIN, config.MAX_DURATION_MIN)),
-    ("distance in [0.1, 100] mi", raw.trip_distance.between(config.MIN_DISTANCE_MI, config.MAX_DISTANCE_MI)),
+    (
+        "duration in [1, 120] min",
+        raw.duration_min.between(config.MIN_DURATION_MIN, config.MAX_DURATION_MIN),
+    ),
+    (
+        "distance in [0.1, 100] mi",
+        raw.trip_distance.between(config.MIN_DISTANCE_MI, config.MAX_DISTANCE_MI),
+    ),
     ("passenger_count present", raw.passenger_count.notna()),
-    ("pickup inside stated month", raw.tpep_pickup_datetime.dt.to_period("M") == pd.Period(SAMPLE_MONTH, freq="M")),
+    (
+        "pickup inside stated month",
+        raw.tpep_pickup_datetime.dt.to_period("M") == pd.Period(SAMPLE_MONTH, freq="M"),
+    ),
 ]:
     mask_all &= mask
     steps.append((label, int(mask_all.sum()), round(100 * mask_all.mean(), 2)))
@@ -185,9 +200,9 @@ pd.DataFrame(steps, columns=["cumulative filter", "rows kept", "% of raw"])
 
 # %%
 fare_cols = ["fare_amount", "total_amount", "tip_amount", "tolls_amount", "extra"]
-clean_mask = raw.duration_min.between(config.MIN_DURATION_MIN, config.MAX_DURATION_MIN) & raw.trip_distance.between(
-    config.MIN_DISTANCE_MI, config.MAX_DISTANCE_MI
-)
+clean_mask = raw.duration_min.between(
+    config.MIN_DURATION_MIN, config.MAX_DURATION_MIN
+) & raw.trip_distance.between(config.MIN_DISTANCE_MI, config.MAX_DISTANCE_MI)
 corr = raw.loc[clean_mask, fare_cols + ["trip_distance", "duration_min"]].corr()["duration_min"]
 corr.sort_values(ascending=False).to_frame("corr with duration_min")
 
@@ -216,7 +231,12 @@ for label, cols in [
     m.fit(X.iloc[:cut], y.iloc[:cut])
     pred = m.predict(X.iloc[cut:])
     rows.append(
-        (label, len(cols), round(r2_score(y.iloc[cut:], pred), 4), round(root_mean_squared_error(y.iloc[cut:], pred), 3))
+        (
+            label,
+            len(cols),
+            round(r2_score(y.iloc[cut:], pred), 4),
+            round(root_mean_squared_error(y.iloc[cut:], pred), 3),
+        )
     )
 
 pd.DataFrame(rows, columns=["feature set", "n_features", "R2", "RMSE"])
@@ -248,7 +268,12 @@ X_all, y_all = split_df[config.FEATURES], split_df.duration_min
 
 cut = int(len(X_all) * 0.8)
 splits = {
-    "chronological (shipped)": (X_all.iloc[:cut], X_all.iloc[cut:], y_all.iloc[:cut], y_all.iloc[cut:]),
+    "chronological (shipped)": (
+        X_all.iloc[:cut],
+        X_all.iloc[cut:],
+        y_all.iloc[:cut],
+        y_all.iloc[cut:],
+    ),
     "random shuffle": train_test_split(X_all, y_all, test_size=0.2, random_state=RNG),
 }
 
@@ -257,7 +282,9 @@ for label, (Xtr, Xte, ytr, yte) in splits.items():
     m = XGBRegressor(n_estimators=150, max_depth=8, tree_method="hist", random_state=RNG, n_jobs=-1)
     m.fit(Xtr, ytr)
     pred = m.predict(Xte)
-    rows.append((label, round(r2_score(yte, pred), 4), round(root_mean_squared_error(yte, pred), 3)))
+    rows.append(
+        (label, round(r2_score(yte, pred), 4), round(root_mean_squared_error(yte, pred), 3))
+    )
 
 pd.DataFrame(rows, columns=["split", "R2", "RMSE"])
 
@@ -293,10 +320,15 @@ plt.tight_layout()
 
 # %%
 zone_effect = (
-    leak_df.groupby("PULocationID").duration_min.agg(["mean", "count"]).query("count >= 500").sort_values("mean")
+    leak_df.groupby("PULocationID")
+    .duration_min.agg(["mean", "count"])
+    .query("count >= 500")
+    .sort_values("mean")
 )
 print(f"zones with >=500 trips: {len(zone_effect)}")
-print(f"mean duration ranges {zone_effect['mean'].min():.1f} -> {zone_effect['mean'].max():.1f} min across zones")
+print(
+    f"mean duration ranges {zone_effect['mean'].min():.1f} -> {zone_effect['mean'].max():.1f} min across zones"
+)
 pd.concat([zone_effect.head(3), zone_effect.tail(3)])
 
 # %%
@@ -327,6 +359,7 @@ plt.tight_layout()
 # | < 0.10 | no meaningful shift |
 # | 0.10 – 0.25 | moderate shift, worth investigating |
 # | > 0.25 | significant shift, act |
+
 
 # %%
 def psi(base: pd.Series, curr: pd.Series, bins: int = 10) -> float:
@@ -426,7 +459,13 @@ drift_table
 fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 for month, color in [("2020-01", "#4C72B0"), ("2020-04", "#C44E52")]:
     axes[0].hist(
-        periods[month].duration_min, bins=80, range=(0, 60), density=True, alpha=0.55, label=month, color=color
+        periods[month].duration_min,
+        bins=80,
+        range=(0, 60),
+        density=True,
+        alpha=0.55,
+        label=month,
+        color=color,
     )
     sp = periods[month].speed_mph
     axes[1].hist(sp[sp.between(1, 45)], bins=80, density=True, alpha=0.55, label=month, color=color)
@@ -457,7 +496,14 @@ train_2001 = periods["2020-01"].sort_values("tpep_pickup_datetime")
 cut = int(len(train_2001) * 0.8)
 fit_df, holdout_df = train_2001.iloc[:cut], train_2001.iloc[cut:]
 
-frozen = XGBRegressor(n_estimators=300, max_depth=8, learning_rate=0.1, tree_method="hist", random_state=RNG, n_jobs=-1)
+frozen = XGBRegressor(
+    n_estimators=300,
+    max_depth=8,
+    learning_rate=0.1,
+    tree_method="hist",
+    random_state=RNG,
+    n_jobs=-1,
+)
 frozen.fit(*features.split_xy(fit_df))
 
 rows = []
@@ -486,7 +532,9 @@ degradation["MAE_vs_holdout_%"] = (
 degradation
 
 # %%
-ax = degradation["MAE_min"].plot(kind="barh", figsize=(9, 3.5), color=["#55A868"] + ["#8172B2"] * 3 + ["#C44E52"])
+ax = degradation["MAE_min"].plot(
+    kind="barh", figsize=(9, 3.5), color=["#55A868"] + ["#8172B2"] * 3 + ["#C44E52"]
+)
 ax.axvline(degradation.MAE_min.iloc[0], color="#55A868", ls="--", label="in-distribution MAE")
 ax.set(title="Frozen 2020-01 model, scored on every period", xlabel="MAE (minutes)")
 ax.legend()

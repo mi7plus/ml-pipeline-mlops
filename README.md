@@ -293,6 +293,50 @@ More to the point: a threshold you cannot derive is a threshold you cannot defen
 above only exists because the statistic was inspectable. Evidently becomes the right call the moment
 this needs a hosted dashboard rather than a number and a decision.
 
+## CI, and why the retrain is proposed rather than automatic
+
+[`ci.yml`](.github/workflows/ci.yml) runs on every push: ruff, the full test suite, and a build of
+both images. The tests need no Docker, no database, no MLflow and no 500MB of parquet — the API tests
+use a stub model, and the drift and promotion logic is pure — so the whole job is fast enough that
+nobody is tempted to skip it. Building the images every time is what catches a Dockerfile that broke
+three commits ago, which is the failure mode of infrastructure nobody rebuilds until they urgently
+need to.
+
+[`monitor.yml`](.github/workflows/monitor.yml) runs on a schedule and **files an issue** with the
+drift table and performance numbers. It never starts a retrain.
+[`retrain.yml`](.github/workflows/retrain.yml) is manual, and a human runs it after reading that issue.
+
+That gap is deliberate, and the reason is more specific than a general unease about automation:
+
+> The promotion gate already protects against a **bad model** — a challenger must beat the champion
+> re-scored on the same holdout, so a retrain that produces something worse cannot ship. That makes
+> auto-retraining much safer than it first looks; the worst case is wasted compute.
+>
+> What the gate cannot protect against is **bad data**. It scores the challenger on a holdout drawn
+> from the same incoming data that trained it. If that data is corrupted — a broken upstream feed, a
+> unit change, a botched backfill — the model learns the corruption and the holdout rewards it for
+> having learned it. Both halves of the check are drawn from the same poisoned well. The gate passes.
+> The model ships.
+
+So the question a human answers is not "is the model worse" — the monitor established that — but
+**why**: the world changed (retrain), or something upstream broke (fix the feed; retraining on it would
+teach the model the bug). Nothing in an automated pipeline distinguishes those two, and they have
+opposite correct responses.
+
+The retrain workflow deliberately does *not* decide whether the model ships. That lives in
+`registry.py` and runs identically whether training started from a laptop, a schedule, or CI. A
+pipeline where CI can promote a model by a route the gate doesn't cover has two answers to "what is in
+production".
+
+### An honest limitation
+
+`monitor.yml` and `retrain.yml` require a **self-hosted runner**. The DVC remote is a local MinIO and
+MLflow isn't public, so a GitHub-hosted runner cannot reach either. That is the real cost of the
+local-first storage decision — the thing the MinIO choice buys in zero cloud spend, it charges back
+here. Against a real S3 remote both workflows would run GitHub-hosted with credentials in secrets, and
+nothing else about them would change. That portability is the whole reason DVC talks S3 to MinIO rather
+than using a local-directory remote.
+
 ## Status
 
 - [x] **Phase 1** — dataset, cleaning, baseline model (R² 0.848, MAE 2.52 min, against a 7.18 mean-guess baseline)
@@ -301,4 +345,4 @@ this needs a hosted dashboard rather than a number and a decision.
 - [x] **Phase 3** — `dvc.yaml` pipeline, MLflow tracking, registry, and the promotion gate
 - [x] **Phase 4** — FastAPI serving, containerised, with a prediction log
 - [x] **Phase 5** — drift + performance monitoring, calibrated thresholds, and the retraining trigger
-- [ ] **Phase 6** — CI, and a retrain workflow the monitor can fire
+- [x] **Phase 6** — CI on every push; the monitor proposes a retrain, a human approves it

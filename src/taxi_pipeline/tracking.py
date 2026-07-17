@@ -107,5 +107,17 @@ def git_version() -> dict[str, str]:
     }
 
 
+def trigger() -> dict[str, str]:
+    """Why this run happened, when something bothered to say.
+
+    A run that exists because a monitor found 30% degradation and a human approved a
+    retrain is a different animal from one a developer started to try a hyperparameter,
+    and six months later the metrics alone will not tell them apart. The CI retrain
+    workflow requires a reason and passes it here.
+    """
+    reason = os.environ.get("RETRAIN_REASON", "").strip()
+    return {"run.reason": reason} if reason else {}
+
+
 def provenance() -> dict[str, str]:
-    return {**data_version(), **git_version()}
+    return {**data_version(), **git_version(), **trigger()}

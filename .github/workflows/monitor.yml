@@ -1,0 +1,136 @@
+name: Monitor
+
+# Checks the live model and *proposes* a retrain. It never starts one.
+#
+# The obvious design is to wire this straight to the retrain workflow. The reason not
+# to is subtler than "automation is scary", and it is worth stating precisely.
+#
+# The promotion gate (registry.py) already protects against a *bad model*: a challenger
+# must beat the champion re-scored on the same holdout, so a retrain that produces
+# something worse cannot ship. That makes auto-retraining far safer than it first looks
+# -- the worst case is wasted compute.
+#
+# What the gate cannot protect against is *bad data*. It scores the challenger on a
+# holdout drawn from the same incoming data that trained it. If that data is corrupted
+# -- a broken upstream feed, a unit change, a backfill bug -- then the model learns the
+# corruption and the holdout rewards it for having learned it. The gate passes. The
+# model ships. Both halves of the check were computed from the same poisoned well.
+#
+# A human looking at the drift report is the only thing in this design that would catch
+# "the distribution moved because someone shipped a bug", as opposed to "the world
+# changed". So this workflow files an issue with the evidence, and a person decides.
+#
+# Requires a self-hosted runner: the DVC remote is a local MinIO and MLflow is not
+# public, so a GitHub-hosted runner cannot reach either. That is the honest cost of the
+# local-first storage decision -- see the README.
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    name: check drift and performance
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: |
+          uv venv --python 3.12
+          uv pip install -e ".[dev,api,data]"
+
+      - name: Run the monitor
+        id: monitor
+        continue-on-error: true
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          PREDICTIONS_DATABASE_URL: ${{ secrets.PREDICTIONS_DATABASE_URL }}
+        run: uv run python -m taxi_pipeline.monitor --fail-on-retrain
+
+      - name: Publish the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitor-report
+          path: metrics/monitor.json
+
+      - name: Propose a retrain
+        if: steps.monitor.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = JSON.parse(fs.readFileSync('metrics/monitor.json', 'utf8'));
+            const rows = report.drift.features
+              .map(f => `| ${f.feature} | ${f.psi.toFixed(4)} | ${f.threshold.toFixed(4)} | ${f.drifted ? '**drift**' : 'ok'} |`)
+              .join('\n');
+
+            const body = [
+              `## ${report.verdict}`,
+              '',
+              '### Performance (the trigger)',
+              `- live MAE: **${report.performance.live_mae?.toFixed(3) ?? 'unknown'}**`,
+              `- shipping-day MAE: ${report.performance.baseline_mae?.toFixed(3) ?? 'unknown'}`,
+              `- change: **${report.performance.degradation_pct?.toFixed(1) ?? '?'}%**`,
+              `- labelled predictions: ${report.performance.labelled_predictions}`,
+              '',
+              '### Input drift (early warning only)',
+              `status: \`${report.drift.status}\` — ${report.drift.detail}`,
+              '',
+              '| feature | PSI | calibrated threshold | |',
+              '|---|---|---|---|',
+              rows,
+              '',
+              '### Before approving a retrain',
+              '',
+              'The promotion gate will stop a *worse* model from shipping. It cannot stop a',
+              'model trained on *broken* data, because the holdout it is scored against comes',
+              'from that same data. So the question to answer here is not "is the model worse"',
+              '— the monitor already established that — but **why**:',
+              '',
+              '- Did the world change? Retrain.',
+              '- Did an upstream feed break, change units, or get backfilled wrong? Fix the',
+              '  feed. Retraining on it would teach the model the bug and the gate would',
+              '  happily pass it.',
+              '',
+              `Window: ${report.window_start} → ${report.window_end} (${report.total_predictions} predictions)`,
+              '',
+              'To proceed: run the **Retrain** workflow.',
+            ].join('\n');
+
+            const title = `Retrain proposed: ${report.performance.degradation_pct?.toFixed(1) ?? '?'}% MAE degradation`;
+
+            // Don't stack duplicates: a degradation that persists across checks is one
+            // problem, not one per six hours.
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'retrain-proposed',
+            });
+
+            if (existing.data.length > 0) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.data[0].number,
+                body: `Still degraded as of ${new Date().toISOString()}.\n\n${body}`,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['retrain-proposed'],
+              });
+            }

@@ -1,0 +1,112 @@
+name: Retrain
+
+# Retrains, re-registers, and lets the promotion gate decide whether the result ships.
+#
+# Deliberately manual. The Monitor workflow proposes a retrain by filing an issue with
+# the evidence; a human reads it and runs this. See monitor.yml for why that gap exists
+# -- in short, the promotion gate protects against a bad model but not against bad data,
+# because it scores the challenger on a holdout drawn from the same incoming data.
+#
+# Note what this workflow does *not* do: decide whether the new model ships. That
+# decision lives in registry.py and runs identically whether training was started from
+# a laptop, a schedule, or here. A pipeline where CI can promote a model by a route the
+# gate does not cover is a pipeline with two answers to "what is in production".
+#
+# Requires a self-hosted runner with access to MinIO and MLflow -- the cost of the
+# local-first storage decision. Against a real S3 remote this would run GitHub-hosted
+# with credentials in secrets, and nothing else would change.
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Why are we retraining? Recorded on the MLflow run."
+        required: true
+        type: string
+      force:
+        description: "Retrain even if DVC considers the pipeline up to date"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  retrain:
+    name: retrain and gate
+    runs-on: self-hosted
+    # Point this at a GitHub Environment with required reviewers to add an explicit
+    # approval step. The issue-based proposal is the intent; this is the enforcement.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: |
+          uv venv --python 3.12
+          uv pip install -e ".[dev,api,data]"
+
+      - name: Configure the DVC remote
+        env:
+          MINIO_ROOT_USER: ${{ secrets.MINIO_ROOT_USER }}
+          MINIO_ROOT_PASSWORD: ${{ secrets.MINIO_ROOT_PASSWORD }}
+        run: |
+          uv run dvc remote modify --local minio access_key_id "$MINIO_ROOT_USER"
+          uv run dvc remote modify --local minio secret_access_key "$MINIO_ROOT_PASSWORD"
+
+      - name: Pull the training data
+        run: uv run dvc pull
+
+      # dvc repro runs the same stage as `dvc repro` on a laptop: train, track,
+      # evaluate, and run the promotion gate. --force because the run-cache would
+      # otherwise skip a retrain whose inputs have not changed, which is exactly the
+      # situation a retrain-on-degradation is triggered in: the *world* moved, the
+      # inputs to the pipeline did not.
+      - name: Retrain
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          RETRAIN_REASON: ${{ inputs.reason }}
+        run: uv run dvc repro ${{ inputs.force && '--force' || '' }}
+
+      - name: Report what the gate decided
+        if: always()
+        run: |
+          test -f metrics/train.json || { echo "::warning::no metrics/train.json; training did not complete"; exit 0; }
+          uv run python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+
+          r = json.loads(pathlib.Path("metrics/train.json").read_text())
+          verdict = "Promoted" if r["promoted"] else "Rejected"
+          print(f"## {verdict}: version {r.get('model_version', '?')}")
+          print()
+          print(f"**{r['reason']}**")
+          print()
+          print("| metric | challenger | champion |")
+          print("|---|---|---|")
+          champion = r.get("champion_metrics") or {}
+          for key in ("mae", "rmse", "r2"):
+              their = f"{champion[key]:.4f}" if key in champion else "-"
+              print(f"| {key} | {r['metrics'][key]:.4f} | {their} |")
+          print()
+          print("The champion is re-scored on the challenger's own holdout, so both columns")
+          print("are measured on the same data. Stored metrics from another era would not be")
+          print("comparable -- see registry.py.")
+          PY
+
+      # The serving container resolves @champion once at startup, so a promotion is
+      # invisible to it until it is told. Without this the loop does not close.
+      - name: Reload the serving model
+        if: success()
+        env:
+          API_URL: ${{ secrets.API_URL }}
+        run: |
+          if [ -n "$API_URL" ]; then
+            curl -fsS -X POST "$API_URL/reload" || echo "::warning::reload failed; the API is still serving the previous model"
+          else
+            echo "::warning::API_URL not set; the API will serve the old model until reloaded"
+          fi
