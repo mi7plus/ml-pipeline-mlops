@@ -57,5 +57,5 @@ stages:
     outs:
     - path: metrics/train.json
       hash: md5
-      md5: 36860e315978a399db5016860c6377bf
+      md5: 515e410e8c5d95bb00ed74a608321657
       size: 432

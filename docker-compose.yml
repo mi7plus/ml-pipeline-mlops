@@ -61,6 +61,10 @@ services:
       POSTGRES_DB: mlflow
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Runs only on first initialisation of the volume above. Creates the separate
+      # `predictions` database the API logs to -- kept out of MLflow's own database so
+      # an MLflow schema migration can never touch application data.
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mlflow -d mlflow"]
       interval: 5s
@@ -87,6 +91,13 @@ services:
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?}
+      # MLflow 3.5+ validates the Host header against DNS rebinding, defaulting to
+      # localhost and private IP ranges only. The api container connects as
+      # `mlflow:5000` -- a compose service name, which matches neither -- and is
+      # rejected with a 403 that names DNS rebinding rather than the real problem.
+      # Listing the hosts we actually use, rather than setting "*" or
+      # MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE, keeps the protection doing its job.
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,localhost:5000,127.0.0.1:5000"
     command: >
       mlflow server
         --host 0.0.0.0
@@ -100,6 +111,26 @@ services:
       timeout: 5s
       retries: 20
       start_period: 20s
+    restart: unless-stopped
+
+  # Serves the model registered as taxi-duration-xgb@champion.
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: mlops-api:0.1.0
+    container_name: mlops-api
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      # Service names, not localhost: this resolves on the compose network.
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PREDICTIONS_DATABASE_URL: postgresql+psycopg2://mlflow:${POSTGRES_PASSWORD}@postgres:5432/predictions
     restart: unless-stopped
 
 volumes:

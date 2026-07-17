@@ -71,10 +71,10 @@ Requires Docker and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 cp .env.example .env          # then edit the passwords
-docker compose up -d --build  # MinIO :9100/:9101, MLflow :5000, Postgres (internal)
+docker compose up -d --build  # MinIO :9100/:9101, MLflow :5000, API :8000, Postgres (internal)
 
 uv venv --python 3.12
-uv pip install -e ".[dev,data,notebook]"
+uv pip install -e ".[dev,data,notebook,api]"
 
 # credentials go in the *local* config, which is gitignored
 set -a && source .env && set +a
@@ -85,7 +85,8 @@ uv run dvc pull               # ~500MB of trip records from MinIO
 uv run dvc repro              # train, track, and run the promotion gate
 ```
 
-Then open MLflow at <http://localhost:5000> and MinIO's console at <http://localhost:9101>.
+Then open MLflow at <http://localhost:5000>, the API docs at <http://localhost:8000/docs>, and
+MinIO's console at <http://localhost:9101>.
 
 Python is pinned to **3.12** rather than floating on the system interpreter, so the local environment
 matches the `python:3.12-slim` base image used for serving.
@@ -134,6 +135,59 @@ ship anything, and beat the champion by a margin (0.05 min), so noise alone cann
 Observed in practice: a model trained on 400k rows beat the 200k champion by 0.030 min — real, but 1.8
 seconds, and correctly refused.
 
+## Serving
+
+`docker compose up -d` brings up a FastAPI service on :8000 that serves whatever is registered as
+`taxi-duration-xgb@champion`. Browsable docs at <http://localhost:8000/docs>.
+
+```bash
+curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -d '{
+  "pickup_datetime": "2020-01-15T09:30:00",
+  "PULocationID": 140, "DOLocationID": 236,
+  "trip_distance": 2.4, "passenger_count": 1
+}'
+# {"predicted_duration_min":16.71,"model_version":"1","logged":true}
+```
+
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /predict` | Quote a trip duration |
+| `GET /health` | Liveness and readiness; reports `degraded` when no model is loaded |
+| `GET /model` | Which version is serving, and on what features |
+| `POST /reload` | Re-read the champion, so a promotion takes effect without a restart |
+
+Three decisions worth naming:
+
+**Features are derived server-side by the same code that trained the model.** The request carries a
+`pickup_datetime`, never a `pickup_hour`. If clients computed features, training and serving would skew
+the first time either side changed its mind about what an "hour" means — producing a model that scores
+well offline and is quietly wrong in production. `api.py` imports `features.build_features`; it does not
+reimplement it.
+
+**The service boots degraded rather than refusing to start.** If MLflow is unreachable or nothing is
+promoted, the container comes up and `/health` says so, and `/predict` returns 503 with the reason. A
+container that exits on startup gives an orchestrator nothing to probe and no way to show *why*. The
+health check reports OK only when a model is genuinely loaded — one that says OK while unable to serve
+turns a visible outage into a silent one.
+
+**Validation mirrors the training distribution.** A 500-mile trip is refused with `trip_distance 500.0
+is outside the range the model was trained on (0.1-100.0 miles)` rather than answered confidently. The
+model has no basis for that request.
+
+Sanity check that the model learned more than distance: the same 2.4-mile trip is quoted at **16.71 min
+at 09:30** and **8.81 min at 03:00**.
+
+### The prediction log
+
+Every prediction is written to a `prediction_log` table in its own Postgres database — deliberately not
+MLflow's, so an MLflow schema migration can never touch application data. Logging is best-effort: a
+failed write is logged loudly but never fails a prediction the model already computed, and the response's
+`logged` field reports what actually happened.
+
+The table carries a nullable `actual_duration_min`, backfilled when the trip completes. That column is
+the Phase 5 substrate: the inputs enable drift detection, and the labels enable the performance
+monitoring that the EDA showed is the signal that actually matters.
+
 ## Data
 
 Public [NYC TLC yellow taxi trip records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
@@ -175,6 +229,6 @@ public repo cannot be unpublished.
 - [x] **Phase 1.5** — EDA justifying every feature and modelling decision
 - [x] **Phase 2** — DVC data versioning against MinIO over the S3 API
 - [x] **Phase 3** — `dvc.yaml` pipeline, MLflow tracking, registry, and the promotion gate
-- [ ] **Phase 4** — FastAPI serving, containerised
+- [x] **Phase 4** — FastAPI serving, containerised, with a prediction log
 - [ ] **Phase 5** — drift + performance monitoring, and the retraining trigger
 - [ ] **Phase 6** — CI, and a retrain workflow the monitor can fire

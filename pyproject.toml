@@ -18,6 +18,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    # Backs fastapi.testclient; without it the API tests error on import. Starlette now
+    # wants httpx2 and deprecates plain httpx for the test client.
+    "httpx2>=2.7",
     "pytest>=8.0",
     "ruff>=0.6",
 ]
@@ -33,6 +36,13 @@ notebook = [
     "matplotlib>=3.9",
     "nbconvert>=7.16",
     "seaborn>=0.13",
+]
+# The serving image installs exactly this extra -- see docker/api.Dockerfile.
+api = [
+    "fastapi>=0.115",
+    "psycopg2-binary>=2.9",
+    "sqlalchemy>=2.0",
+    "uvicorn[standard]>=0.32",
 ]
 
 [build-system]
